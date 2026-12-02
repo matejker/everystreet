@@ -11,9 +11,9 @@ const SnakeAnim = ({ startAnimation, path }) => {
     if (!startAnimation) return;
 
     const polylineOptions = {
-       color: 'red',
-       weight: 3,
-       opacity: 0.3,
+       color: '#e11d48',
+       weight: 4,
+       opacity: 0.9,
        snakingSpeed: 150
      };
 
