@@ -15,7 +15,7 @@ const RouteMap = ({ position, path }) => {
           url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
         />
         <SnakeAnim startAnimation={startAnimation} path={path} />
-        <Polyline color="grey" positions={path} opacity={0.4} />
+        <Polyline color="#1d4ed8" positions={path} opacity={0.8} />
       </Map>
       <p></p>
       <button onClick={startSnake}>Run the route!</button>
