@@ -205,8 +205,8 @@ export const Home = () => {
                     }}
                 >
                     <TileLayer
-                        attribution='&amp;copy <a href="https://osm.org/copyright">OpenStreetMap</a>'
-                        url="https://cartodb-basemaps-{s}.global.ssl.fastly.net/light_all/{z}/{x}/{y}.png"
+                        attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+                        url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
                     />
                     { startPoint && (
                         <Marker
