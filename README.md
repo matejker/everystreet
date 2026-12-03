@@ -16,7 +16,6 @@ or cyclist. So, I ask myself, what is the optimal route? Is there any algorithm
 which can generate such route?
 
  - For more details see [the theoretical summary](./everystreet_algorithm.pdf)
- - The _app_ itself can be find: [www.everystreetchallenge.com](http://www.everystreetchallenge.com)
  - Jupyter notebook with [The Grange example](./everystreet.ipynb)
 
 ## Every street challenge
