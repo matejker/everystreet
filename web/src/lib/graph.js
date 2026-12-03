@@ -9,8 +9,11 @@ import { haversine, pointInPolygon } from "./geo";
 //   nodes: Map<nodeId, [lat, lon]>
 //   edges: Array<{ u, v, length, geometry: [[lat, lon], ...] }>  (u -> v order)
 // If `boundaryRing` (GeoJSON [lon, lat] polygon ring) is given, the graph is
-// clipped to it the same way osmnx did (truncate_by_edge=False): nodes outside
-// the polygon are dropped, so only edges with both endpoints inside survive.
+// clipped to it the same way osmnx did (truncate_by_edge=False): raw OSM nodes
+// outside the polygon are dropped *before* ways are split into street
+// segments, so a street crossing the polygon keeps its inside part even when
+// the junctions at either end lie outside. (Clipping after splitting would
+// throw such streets away entirely, which empties small polygons.)
 export function buildGraph(elements, boundaryRing) {
   const coords = new Map(); // nodeId -> [lat, lon]
   const ways = [];
@@ -23,16 +26,42 @@ export function buildGraph(elements, boundaryRing) {
     }
   }
 
+  const insideCache = new Map();
+  const isInside = (nodeId) => {
+    if (!boundaryRing) return true;
+    if (!insideCache.has(nodeId)) {
+      insideCache.set(nodeId, pointInPolygon(coords.get(nodeId), boundaryRing));
+    }
+    return insideCache.get(nodeId);
+  };
+
+  // Split every way into runs of consecutive nodes lying inside the polygon.
+  // Each run behaves like its own way: its ends become graph vertices.
+  const runs = [];
+  for (const way of ways) {
+    let run = [];
+    for (const nodeId of way.nodes) {
+      if (!coords.has(nodeId)) continue;
+      if (isInside(nodeId)) {
+        run.push(nodeId);
+      } else {
+        if (run.length >= 2) runs.push(run);
+        run = [];
+      }
+    }
+    if (run.length >= 2) runs.push(run);
+  }
+
   // Count how often each node is referenced so we can find intersections.
   const useCount = new Map();
-  for (const way of ways) {
-    for (const nodeId of way.nodes) {
+  for (const run of runs) {
+    for (const nodeId of run) {
       useCount.set(nodeId, (useCount.get(nodeId) || 0) + 1);
     }
   }
 
-  const isVertex = (nodeId, way, index) => {
-    if (index === 0 || index === way.nodes.length - 1) return true; // way endpoint
+  const isVertex = (nodeId, run, index) => {
+    if (index === 0 || index === run.length - 1) return true; // run endpoint
     return (useCount.get(nodeId) || 0) > 1; // shared junction
   };
 
@@ -40,24 +69,19 @@ export function buildGraph(elements, boundaryRing) {
   const edges = [];
 
   const addVertex = (nodeId) => {
-    if (!nodes.has(nodeId) && coords.has(nodeId)) {
-      nodes.set(nodeId, coords.get(nodeId));
-    }
+    if (!nodes.has(nodeId)) nodes.set(nodeId, coords.get(nodeId));
   };
 
-  for (const way of ways) {
-    const refs = way.nodes.filter((id) => coords.has(id));
-    if (refs.length < 2) continue;
-
-    let startId = refs[0];
+  for (const run of runs) {
+    let startId = run[0];
     let geometry = [coords.get(startId)];
 
-    for (let i = 1; i < refs.length; i += 1) {
-      const nodeId = refs[i];
+    for (let i = 1; i < run.length; i += 1) {
+      const nodeId = run[i];
       const point = coords.get(nodeId);
       geometry.push(point);
 
-      if (isVertex(nodeId, { nodes: refs }, i)) {
+      if (isVertex(nodeId, run, i)) {
         if (nodeId !== startId && geometry.length >= 2) {
           let length = 0;
           for (let j = 1; j < geometry.length; j += 1) {
@@ -77,30 +101,7 @@ export function buildGraph(elements, boundaryRing) {
     }
   }
 
-  const clipped = boundaryRing
-    ? clipToPolygon(nodes, edges, boundaryRing)
-    : { nodes, edges };
-
-  return largestComponent(clipped.nodes, clipped.edges);
-}
-
-// Keeps only edges whose both endpoints lie inside the polygon (mirrors
-// osmnx `truncate_by_edge=False`), then drops any now-orphaned nodes.
-function clipToPolygon(nodes, edges, boundaryRing) {
-  const inside = new Map();
-  for (const [id, point] of nodes) {
-    inside.set(id, pointInPolygon(point, boundaryRing));
-  }
-
-  const keptEdges = edges.filter((e) => inside.get(e.u) && inside.get(e.v));
-
-  const keptNodes = new Map();
-  for (const e of keptEdges) {
-    keptNodes.set(e.u, nodes.get(e.u));
-    keptNodes.set(e.v, nodes.get(e.v));
-  }
-
-  return { nodes: keptNodes, edges: keptEdges };
+  return largestComponent(nodes, edges);
 }
 
 // Keeps only the largest connected component (route inspection needs a
