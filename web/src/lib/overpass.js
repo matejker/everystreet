@@ -37,6 +37,19 @@ function buildQuery(lonLatRing) {
   );
 }
 
+// Status codes Overpass uses when it is busy / rate limiting; worth retrying.
+const RETRYABLE_STATUS = new Set([429, 502, 503, 504]);
+const MAX_ATTEMPTS = 3;
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+class OverpassError extends Error {
+  constructor(message, retryable) {
+    super(message);
+    this.retryable = retryable;
+  }
+}
+
 async function post(endpoint, query) {
   const res = await fetch(endpoint, {
     method: "POST",
@@ -45,25 +58,57 @@ async function post(endpoint, query) {
   });
 
   if (!res.ok) {
-    throw new Error(`Overpass request failed (${res.status})`);
+    throw new OverpassError(
+      `Overpass request failed (${res.status})`,
+      RETRYABLE_STATUS.has(res.status)
+    );
   }
 
-  return res.json();
+  // A broken mirror can answer 200 with an HTML/XML error page instead of
+  // JSON, so don't trust res.json() blindly.
+  const text = await res.text();
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch (err) {
+    throw new OverpassError("Overpass returned an invalid response", false);
+  }
+
+  // Query timeouts / memory errors come back as 200 with a "remark".
+  if (data.remark && /error/i.test(data.remark)) {
+    throw new OverpassError(`Overpass error: ${data.remark}`, true);
+  }
+
+  return data;
 }
 
-// Fetches raw OSM elements for the polygon, trying endpoints in order.
+// Fetches raw OSM elements for the polygon, trying endpoints in order and
+// retrying with backoff while the servers report they are busy.
 export async function fetchOsm(lonLatRing) {
   const query = buildQuery(lonLatRing);
 
   let lastError;
-  for (const endpoint of ENDPOINTS) {
-    try {
-      const data = await post(endpoint, query);
-      return data.elements || [];
-    } catch (err) {
-      lastError = err;
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
+    let anyRetryable = false;
+
+    for (const endpoint of ENDPOINTS) {
+      try {
+        const data = await post(endpoint, query);
+        return data.elements || [];
+      } catch (err) {
+        // Network errors (no `retryable` flag) are worth another go too.
+        if (err.retryable !== false) anyRetryable = true;
+        if (!lastError || err.retryable !== false) lastError = err;
+      }
     }
+
+    if (!anyRetryable) break;
+    if (attempt < MAX_ATTEMPTS - 1) await sleep(2000 * 2 ** attempt);
   }
 
-  throw lastError || new Error("Could not reach any Overpass endpoint");
+  throw new Error(
+    "Could not download the street network from OpenStreetMap " +
+      `(${lastError ? lastError.message : "no endpoint reachable"}). ` +
+      "The Overpass servers may be busy, please try again in a minute."
+  );
 }
